@@ -358,9 +358,13 @@ __global__ void mortonEncode(const float4* __restrict__ posMassVals, uint64_t* m
     So to do this I first make the coordinates positive my subtracting the minimum x val of the root box from them, then scaling them down
     */
 
-    uint32_t x = (uint32_t) ((pos.x - rootBox.minX) * rootBox.scale);
-    uint32_t y = (uint32_t) ((pos.y - rootBox.minY) * rootBox.scale);
-    uint32_t z = (uint32_t) ((pos.z - rootBox.minZ) * rootBox.scale);
+    // Max float value (the number of grid indices, 2^21 - 1)
+    // This just ensures that there is no overflow on the grid position vals, as this would cause the star to be inserted into the wrong node.
+    float maxCoord = 2097151.0f;
+
+    uint32_t x = (uint32_t) fminf((pos.x - rootBox.minX) * rootBox.scale,maxCoord);
+    uint32_t y = (uint32_t) fminf((pos.y - rootBox.minY) * rootBox.scale,maxCoord);
+    uint32_t z = (uint32_t) fminf((pos.z - rootBox.minZ) * rootBox.scale,maxCoord);
 
     mortonCodes[threadId] = mortonIndex(x,y,z);
     originalIndex[threadId] = threadId;
@@ -499,32 +503,17 @@ __global__ void globalMinMaxReducer(const float3* __restrict__ minCorner, const 
 // Calculates the size of a node at a given depth
 
 __device__ float calculateNodeSize(treeState* tree,int level) {
-    float boxExtent;
     float3* lowerBoxBounds = tree->boundingData[2];
     float3* upperBoxBounds = tree->boundingData[3];
 
-    boxExtent = upperBoxBounds->x - lowerBoxBounds->x;
 
-    /*
-    // Check for irregular box size;
-    float xSize = upperBoxBounds->x - lowerBoxBounds->x;
-    float ySize = upperBoxBounds->y - lowerBoxBounds->y;
-    float zSize = upperBoxBounds->z - lowerBoxBounds->z;
+    /* At level 0 of the tree the only node is the root node, so the extent of the node is just the rootExtentValue.
+    At level 1, the extent is half that (also equal to 2^-1), and this halving is repeated every level.
 
-    float xyDif = abs(xSize - ySize);
-    float xzDif = abs(xSize - zSize);
-    float yzDif = abs(ySize - zSize);
+    The ldexpf() command just quickly performs this power of 2 multiplication via bit shifts (I believe).
     
-    if (xyDif > 1.0 || xzDif > 1.0 || yzDif > 1.0) {
-        printf("ERROR: Irregular bounding box size detected.\n");
-    }
-    else{
-        printf("Bounding box size test still enabled.");
-    }
     */
-
-
-    float nodeSize = boxExtent / (pow(2,level));
+    float nodeSize = ldexpf(tree->rootExtentValue,-level);
 
     return nodeSize;
 }

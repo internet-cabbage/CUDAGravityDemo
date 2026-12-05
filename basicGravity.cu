@@ -32,16 +32,19 @@ void initialiseTree(treeState* state, int starCount, int paddedStarCount, int in
 
     uint64_t* cudaMortonIn; uint64_t* cudaMortonOut;
     uint32_t* cudaIndexIn; uint32_t* cudaIndexOut;
+    uint32_t* cudaSortedStarID;
 
     CUDA_CHECK(cudaMalloc(&cudaMortonIn,sizeof(*cudaMortonIn)*starCount));
     CUDA_CHECK(cudaMalloc(&cudaMortonOut,sizeof(*cudaMortonOut)*starCount));
     CUDA_CHECK(cudaMalloc(&cudaIndexIn,sizeof(*cudaIndexIn)*starCount));
     CUDA_CHECK(cudaMalloc(&cudaIndexOut,sizeof(*cudaIndexOut)*starCount));
+    CUDA_CHECK(cudaMalloc(&cudaSortedStarID,sizeof(*cudaSortedStarID)*starCount));
 
     state->mortonIn = cudaMortonIn;
     state->mortonOut = cudaMortonOut;
     state->indexIn = cudaIndexIn;
     state->indexOut = cudaIndexOut;
+    state->sortedStarID = cudaSortedStarID;
 
     // Position and velocity arrays
     
@@ -54,14 +57,6 @@ void initialiseTree(treeState* state, int starCount, int paddedStarCount, int in
     CUDA_CHECK(cudaMemset(cudaVelVals,0,sizeof(cudaVelVals[0])*paddedStarCount));
     state->sortedPosMassVals = cudaPosMassVals;
     state->sortedVelVals = cudaVelVals;
-
-    // Initialise the array of original indices
-    uint32_t* tempArray = (uint32_t*) calloc(starCount, sizeof(uint32_t));
-    for (int i = 0; i < starCount; i++) {
-        tempArray[i] = i;
-    }
-    cudaMemcpy(cudaIndexIn,tempArray,sizeof(uint32_t)*starCount,cudaMemcpyHostToDevice);
-    free(tempArray);
 
 
 
@@ -113,7 +108,7 @@ void createWorldBox(const float4* cudaPositionMassVals, const int starCount,
 }
 
 // Takes a CPU Tree as input, and builds a CUDA one
-void buildTree(treeState* tree, float4** cudaPosMasVals, float3** cudaVelVals) {
+void buildTree(treeState* tree, float4** cudaPosMasVals, float3** cudaVelVals, uint32_t** cudaStarIDVals) {
     /*  Tree building process:
         - 1) Calculate bounding box.
                 - Finds maximum and minimum float coordinates;
@@ -153,6 +148,8 @@ void buildTree(treeState* tree, float4** cudaPosMasVals, float3** cudaVelVals) {
 
     // Check if the rootbox has been initialised correctly
     if (rootBox.scale == 0.0) {printf("\nERROR: rootBox failed to initialise.\n"); exit(-1);}
+    // If it has been initialised correctly, we store the rootbox's extent in the tree
+    tree->rootExtentValue = rootBox.extent;
 
 
     // Create root node;
@@ -214,7 +211,7 @@ void buildTree(treeState* tree, float4** cudaPosMasVals, float3** cudaVelVals) {
     }
     */
 
-    reorderParticles<<<treeBlocks,THREADPERBLOCK>>>(*cudaPosMasVals,*cudaVelVals,tree->sortedPosMassVals,tree->sortedVelVals,cudaOriginalIndexOut,starCount);
+    reorderParticles<<<treeBlocks,THREADPERBLOCK>>>(*cudaPosMasVals,*cudaVelVals,*cudaStarIDVals,tree->sortedPosMassVals,tree->sortedVelVals,cudaOriginalIndexOut,tree->sortedStarID,starCount);
 
     // Now we swap the position and velocity arrays
     float4* tempPosPointer = *cudaPosMasVals;
@@ -224,6 +221,10 @@ void buildTree(treeState* tree, float4** cudaPosMasVals, float3** cudaVelVals) {
     float3* tempVelPointer = *cudaVelVals;
     *cudaVelVals = tree->sortedVelVals;
     tree->sortedVelVals = tempVelPointer;
+
+    uint32_t* tempIDPointer = *cudaStarIDVals;
+    *cudaStarIDVals = tree->sortedStarID;
+    tree->sortedStarID = tempIDPointer;
 
     // ==========
     // Stage 4, Produce empty tree.
@@ -459,10 +460,10 @@ int main(void) {
     // Main Parameters
     srand(time(0));
     //int cpuNThreads = 256;
-    int tSteps = 1000;
-    int starCount = 100000; 
-    int framesPerWrite = 5;
-    float dt = 0.08;
+    int tSteps = 5000;
+    int starCount = 10000000; 
+    int framesPerWrite = 50;
+    float dt = 0.04;
     float antiSingularity = 0.02; // Can never be zero, otherwise an optimisation assumption breaks and the code will calculate NaN for acceleration
 
     // Size of star box
@@ -524,14 +525,12 @@ int main(void) {
         cpuAccelerationVals[i] = (sVec3) {0.0,0.0,0.0};
     }
 
-
+    
     /*
      Since GPU's are optimised to load 16 bytes of memory at a go, I pack the mass with the position to hopefully take advantage of this
     */
-    float4* cpuPositionMassVals = (float4*)     calloc(paddedStarCount,sizeof(float4));
-    uint32_t* cpuOriginalIndexes = (uint32_t*)  calloc(starCount,sizeof(uint32_t));
-    // Generates position data
-    //sVec3* cpuPositionVals = (sVec3*)calloc(cpuNThreadsVal, sizeof(sVec3));
+    float4* cpuPositionMassVals = (float4*) calloc(paddedStarCount,sizeof(cpuPositionMassVals[0]));
+    uint32_t* cpuStarIDVals = (uint32_t*) calloc(starCount,sizeof(cpuStarIDVals[0]));
 
 
     // Initialise galaxy conditions
@@ -540,7 +539,7 @@ int main(void) {
     parameters.galacticCentreLocation = (sVec3) {0.0,0.0,0.0};
     parameters.galacticNetVelocity = (sVec3) {0.0,0.0,0.0};
     parameters.rotationAngles = (sVec3) {0.0,0.0,0.0};
-    parameters.scaleLength = (float) 4.0f;
+    parameters.scaleLength = (float) 5.0f;
     parameters.scaleThickness = (float) 0.3f;
     parameters.totalDiskMass = (float) totalMass;
 
@@ -554,21 +553,19 @@ int main(void) {
     float4* cudaPositionMassVals = 0;
     float3* cudaVelocityVals = 0;
     float3* cudaAccelerationVals = 0;
+    uint32_t* cudaStarIDVals = 0;
 
     // Allocate memory on GPU
     size_t posSize = sizeof(cpuPositionMassVals[0]) * paddedStarCount;
     size_t unpaddedPosSize = sizeof(cpuPositionMassVals[0]) * starCount;
     size_t velSize = sizeof(cpuVelocityVals[0]) * paddedStarCount;
     size_t accelSize = sizeof(cpuAccelerationVals[0]) * paddedStarCount;
+    size_t starIDSize = sizeof(cudaStarIDVals[0]) * paddedStarCount;
 
     // =+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+
     // Define constants on GPU
     // =+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+=+
 
-    float* cudaG = 0;
-    float* cudaAntiSingularitySquared = 0;
-    float* cudaTheta = 0;
-    
 
 
     printf("Memory allocated to following arrays (in bytes):\n\n\tPosition: %zu\n\tVelocity: %zu\n\tAcceleration: %zu\n",posSize,velSize,accelSize);
@@ -584,11 +581,7 @@ int main(void) {
     CUDA_CHECK(cudaMalloc(&cudaPositionMassVals,posSize));
     CUDA_CHECK(cudaMalloc(&cudaVelocityVals,velSize));
     CUDA_CHECK(cudaMalloc(&cudaAccelerationVals,accelSize));
-
-    // Allocate memory for the parameters
-    CUDA_CHECK(cudaMalloc(&cudaG,sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&cudaAntiSingularitySquared,sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&cudaTheta,sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&cudaStarIDVals,starIDSize));
 
     // Error checking
     if (cudaPositionMassVals == NULL || cudaVelocityVals == NULL || cudaAccelerationVals == NULL) {
@@ -627,18 +620,10 @@ int main(void) {
 
     printf("Write frames: %d\n", writeSteps);
 
-    // Write temporary colour vals to file
-    RGB* colourVals = (RGB*)calloc(starCount, sizeof(RGB));
-    for (int i = 0; i < (int) starCount; i++) {
-        colourVals[i] = {100,100,100};
-    }
-    fwrite(colourVals, sizeof(colourVals[0]),starCount,fptr);
-
-    printf("Size of colour vals: %zu\n\n\n", sizeof(colourVals));
 
 
     float* frameBuffer = (float*) calloc(starCount,sizeof(sVec3));
-    sorterPair* sortBuffer = (sorterPair*) calloc(starCount, sizeof(sorterPair));
+
     
     // Check if pointer is null
     if (frameBuffer == NULL) {
@@ -696,6 +681,31 @@ int main(void) {
     generateLocalCoordsDisk(&parameters,cpuMassVals,cpuPositionMassVals,cpuVelocityVals,starCount-haloCount,0);
     generateDarkMatterHalo(&parameters,cpuMassVals,cpuPositionMassVals,cpuVelocityVals,haloCount,starCount-haloCount);
 
+    // Initialise star ID array
+    uint32_t* tempArray = (uint32_t*) calloc(starCount, sizeof(uint32_t));
+    for (int i = 0; i < starCount; i++) {
+        tempArray[i] = i;
+    }
+    CUDA_CHECK(cudaMemcpy(cudaStarIDVals,tempArray,sizeof(uint32_t)*starCount,cudaMemcpyHostToDevice));
+    free(tempArray);
+
+    // Write temporary colour vals to file
+    RGB* colourVals = (RGB*)calloc(starCount, sizeof(RGB));
+    for (int i = 0; i < (int) starCount; i++) {
+        if (i < starCount - haloCount) {
+            colourVals[i] = {26,77,128};
+        }
+        else{
+            colourVals[i] = {174,40,0};
+            // {174,40,255} also looks very cool, like a light purple.
+        }
+        
+    }
+    fwrite(colourVals, sizeof(colourVals[0]),starCount,fptr);
+
+    printf("Size of colour vals: %zu\n\n\n", sizeof(colourVals));
+
+
     free(cpuMassVals);
 
     // Transfer arrays
@@ -705,14 +715,13 @@ int main(void) {
 
     treeState* state = (treeState*) calloc(1,sizeof(treeState));
     
-
     initialiseTree(state,starCount,paddedStarCount,integrateBlocks);
 
     // ======================================================================
     // 2 Build the CPU tree keeping track of the GPU data structure
     // ======================================================================
 
-    buildTree(state,&cudaPositionMassVals,&cudaAccelerationVals);
+    buildTree(state,&cudaPositionMassVals,&cudaVelocityVals,&cudaStarIDVals);
 
     // a) Traverse tree to calculate acceleration
     calculateAcceleration<<<accelerationBlocks,WARPTHREADS>>>(cudaPositionMassVals,*state,cudaAccelerationVals,antiSingularity*antiSingularity,G,theta,starCount);
@@ -720,11 +729,10 @@ int main(void) {
     // b) return acceleration values to CPU
 
     float3* cpuInitAccelVals = (float3*) calloc(starCount,sizeof(float3));
-    uint32_t* cpuInitIndices = (uint32_t*) calloc(starCount,sizeof(uint32_t));
-    sorterPair* pairBuffer = (sorterPair*) calloc(starCount,sizeof(sorterPair));
+
     
     //CUDA_CHECK(cudaMemcpy(cpuInitAccelVals,cudaAccelerationVals,starCount*sizeof(float3),cudaMemcpyDeviceToHost));
-    //CUDA_CHECK(cudaMemcpy(cpuInitIndices,state->indexOut,sizeof((state->indexOut)[0])*starCount,cudaMemcpyDeviceToHost));
+
 
     //qsort(pairBuffer,starCount,sizeof(sorterPair),keyValueSorter);
 
@@ -771,7 +779,7 @@ int main(void) {
         
         // PROCESS 2
         // Host side function
-        buildTree(state,&cudaPositionMassVals,&cudaVelocityVals);
+        buildTree(state,&cudaPositionMassVals,&cudaVelocityVals,&cudaStarIDVals);
 
         // PROCESS 3
         // GPU side function
@@ -794,10 +802,10 @@ int main(void) {
             //printf("\n\n WriteFrame code hit\n\n"); 
             //CUDA_CHECK(cudaEventElapsedTime(&timePerStep,mathStartTime,mathEndTime));
             CUDA_CHECK(cudaMemcpy(cpuPositionMassVals,cudaPositionMassVals,unpaddedPosSize,cudaMemcpyDeviceToHost));
-            CUDA_CHECK(cudaMemcpy(cpuOriginalIndexes,state->indexOut,sizeof((state->indexOut)[0])*starCount,cudaMemcpyDeviceToHost));
+            CUDA_CHECK(cudaMemcpy(cpuStarIDVals,cudaStarIDVals,sizeof((state->sortedStarID)[0])*starCount,cudaMemcpyDeviceToHost));
 
             //writeFrame(fptr,(sVec4*)cpuPositionMassVals,starCount,frameBuffer);
-            writeOrderedFrame(fptr,cpuPositionMassVals,cpuOriginalIndexes,starCount,frameBuffer,sortBuffer);
+            writeOrderedFrame(fptr,cpuPositionMassVals,cpuStarIDVals,starCount,frameBuffer);
             //progressPrinter(tSteps,i,40,timePerStep);
         }
     }

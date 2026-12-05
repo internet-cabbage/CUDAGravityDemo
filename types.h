@@ -77,6 +77,7 @@ typedef struct {
     int maxNodes;
     uint64_t* mortonIn; uint64_t* mortonOut;
     uint32_t* indexIn; uint32_t* indexOut;
+    uint32_t* sortedStarID;
     float3* boundingData[4]; // An array of pointers to the bounding data stored on the GPU
     radixSorter* sorter;
     treeBuilder* builder;
@@ -87,6 +88,7 @@ typedef struct {
     int starCount;
     float4* sortedPosMassVals;
     float3* sortedVelVals;
+    float rootExtentValue; // The extent value of the rootnode of the tree
 } treeState;
 
 typedef struct {

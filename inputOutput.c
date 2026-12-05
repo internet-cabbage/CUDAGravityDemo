@@ -38,22 +38,17 @@ before we write it to the file, and have a constant 'header' to the file which s
 This function will sort the star data each frame such that it is constant across the run.
 */
 
-void writeOrderedFrame(FILE* datafile, float4* positionVals, uint32_t* originalIndex, size_t N, float* frameBuffer, sorterPair* pairBuffer) {
+void writeOrderedFrame(FILE* datafile, float4* positionVals, uint32_t* starID, size_t N, float* frameBuffer) {
+    for(int i = 0; i < (int) N; i++) {
+        // This determines which star ID is stored in index position [i] of the starID array.
+        // Then we just write the i-th starPosition vals to the [id]-th index of the frameBuffer.
+        uint32_t id = starID[i]; 
 
-    // Input data into key value pair datastructure
-    for (int i = 0; i < (int) N; i++) {
-        pairBuffer[i].positionVal = &(positionVals[i]);
-        pairBuffer[i].originalIndex = &(originalIndex[i]);
+        frameBuffer[(3*id)+0] = (float) (positionVals[i]).x;
+        frameBuffer[(3*id)+1] = (float) (positionVals[i]).y;
+        frameBuffer[(3*id)+2] = (float) (positionVals[i]).z;
     }
-    // Sort stars by index
-    qsort(pairBuffer,N,sizeof(sorterPair),keyValueSorter);
 
-    // Write into the framebuffer from the sorted pairs buffer
-    for (int i = 0; i < (int) N; i++) {
-        frameBuffer[3*i] = (float) (pairBuffer[i]).positionVal->x;
-        frameBuffer[(3*i)+1] = (float) (pairBuffer[i]).positionVal->y;
-        frameBuffer[(3*i)+2] = (float) (pairBuffer[i]).positionVal->z;
-    }
     fwrite(frameBuffer,sizeof(float),3*N,datafile);
 }
 
@@ -71,6 +66,6 @@ void progressPrinter(int tSteps, int currentStep, int width, float timePerStep) 
     fprintf(stdout,"%.s", emptyBar);
 
     // Write filled bar
-    fprintf(stdout,"\r %5.2f%% [%.*s%.*s] step: %5.d / %d, time (ms): %5.1f", percentageVal, filledWidth, filledBar, emptyPad, emptyBar, currentStep, tSteps, timePerStep);
+    fprintf(stdout,"\r %5.2f%% [%.*s%.*s] step: %5.d / %d, time (ms): %5.2f", percentageVal, filledWidth, filledBar, emptyPad, emptyBar, currentStep, tSteps, timePerStep);
     fflush(stdout);
 }

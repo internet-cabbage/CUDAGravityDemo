@@ -6,7 +6,7 @@
 #include "types.h"
 
 void writeFrame(FILE *dataFile, sVec4* positionVals, size_t N, float *frameBuffer);
-void writeOrderedFrame(FILE* datafile, float4* positionVals, uint32_t* originalIndex, size_t N, float* frameBuffer, sorterPair* pairBuffer);
+void writeOrderedFrame(FILE* datafile, float4* positionVals, uint32_t* starID, size_t N, float* frameBuffer);
 void progressPrinter(int tSteps, int currentStep, int width, float timePerStep);
 
 int keyValueSorter(const void* pointer1, const void* pointer2);
