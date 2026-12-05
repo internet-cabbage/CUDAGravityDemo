@@ -96,7 +96,7 @@ Takes the positions and velocities of the input particles, and uses the sorted o
 where to place them in the new position and velocity arrays.
 
 */
-__global__ void reorderParticles(const float4* __restrict__ posMassValsIn, const float3* __restrict__ velValsIn, float4* posMassValsOut, float3* velValsOut, uint32_t* originalIndex, int starCount) {
+__global__ void reorderParticles(const float4* __restrict__ posMassValsIn, const float3* __restrict__ velValsIn, const uint32_t* starIdIn, float4* posMassValsOut, float3* velValsOut, uint32_t* originalIndex, uint32_t* starIDOut, int starCount) {
     int threadNum = blockDim.x * blockIdx.x + threadIdx.x;
     if (threadNum >= starCount) {
         return;
@@ -104,4 +104,5 @@ __global__ void reorderParticles(const float4* __restrict__ posMassValsIn, const
 
     posMassValsOut[threadNum] = posMassValsIn[originalIndex[threadNum]];
     velValsOut[threadNum] = velValsIn[originalIndex[threadNum]];
+    starIDOut[threadNum] = starIdIn[originalIndex[threadNum]];
 }

@@ -9,7 +9,7 @@
 #include "types.h"
 #include "macros.h"
 
-__global__ void reorderParticles(const float4* __restrict__ posMassValsIn, const float3* __restrict__ velValsIn, float4* posMassValsOut, float3* velValsOut, uint32_t* originalIndex, int starCount);
+__global__ void reorderParticles(const float4* __restrict__ posMassValsIn, const float3* __restrict__ velValsIn, const uint32_t* starIdIn, float4* posMassValsOut, float3* velValsOut, uint32_t* originalIndex, uint32_t* starIDOut, int starCount);
 
 extern "C" {
 
