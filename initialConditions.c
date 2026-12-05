@@ -2,7 +2,6 @@
 
 /*
 After solving the probability density equation for a galaxy with an exponential distribution, I could not perform a basic inversion due to the form of the equation.
-
 Instead of that, I can perform a random sample over the equation, in a rectangle surrounding the curve. Then if the random sample lies outside of the curve, I can reject the coordinate,
 and vice-versa.
 
@@ -73,10 +72,17 @@ float sampleAngle(){
     return angle;
 }
 
-float gaussian(float standardDev, float mean, float xVal) {
-    float multConst = 1.0f/(sqrt(2.0f*pie*standardDev*standardDev));
-    float exponent = -((xVal - mean)*(xVal - mean))/(2 * standardDev * standardDev);
-    return multConst * expf(exponent);
+// TODO: Do a deeper analysis of the Box-Muller transform, so I can better understand it
+// I obtained the maths from this source
+// https://www.algorithm-archive.org/contents/box_muller/box_muller.html
+
+float sampleGaussian(float standardDev) {
+    float u1 = randDecimal();
+    float u2 = randDecimal();
+
+    float r = sqrtf(-2 * logf(u1));
+    float angTheta = 2 * pie* u2;
+    return (standardDev * r * cosf(angTheta));
 }
 
 /*
@@ -277,12 +283,13 @@ void generateLocalCoordsDisk(galaxyDiskParameters* parameters,float* massVals,fl
         vel.y = circularSpeed * cosA;
         vel.z = 0.0f;
         
-        /*
-        // Z velocity distribution
-        // This is completely unscientific, just something I added to 
-        float enclosedMass = galacticMassEnclosed(scaleLength,totalMass,rVal);
-        vel.z = sampleVerticalSpeed(circularSpeed,0.2,enclosedMass,totalMass);
-        */
+        // Velocity distribution
+        float discHeat = 0.2;
+        float standardDev = discHeat * circularSpeed;
+        vel.x += sampleGaussian(standardDev);
+        vel.y += sampleGaussian(standardDev);
+        vel.z += sampleGaussian(0.5*standardDev);
+
 
         // Rotate in the local frame
         rotateVector(rotateMatrix,&pos);
@@ -309,6 +316,13 @@ void generateLocalCoordsDisk(galaxyDiskParameters* parameters,float* massVals,fl
 int calculateHaloNum(int N, float ratio) {
     int haloCount = (int) (N * ratio);
     return haloCount;
+}
+
+/* The maths performed below is rather more involved than can be documented in code comments, so I have attached a source which I used to help me understand it.
+https://astrobytes-edu.github.io/comp536-sp26/05-the-statistical-universe/module-1-how-nature-computes/04-mod1-part4-sampling.html
+*/
+float4* samplePlummerSphere(float scaleLength, float truncationLength, float totalMass, float3 centre, float3 netVelocity) {
+
 }
 
 float4* sampleSphere(float scaleLength, int N) {
